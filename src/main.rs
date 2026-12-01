@@ -37,6 +37,12 @@ fn main() {
                 .short('x')
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new("unsafe-lua")
+                .long("unsafe-lua")
+                .action(ArgAction::SetTrue)
+                .help("Allow unsafe Lua libraries and C modules; use only with trusted scripts."),
+        )
         .get_matches();
 
     let files = matches
@@ -59,7 +65,11 @@ fn main() {
         std::process::exit(1);
     }
 
-    let lua = Lua::new();
+    let lua = if matches.get_flag("unsafe-lua") {
+        unsafe { Lua::unsafe_new() }
+    } else {
+        Lua::new()
+    };
 
     let prelude_files: Vec<_> = matches
         .get_many::<String>("prelude")

@@ -102,6 +102,16 @@ EOF
 Multiple prelude files is also supported - the `-p` flag can be used multiple
 times for different files.
 
+### Unsafe Lua libraries and modules
+
+By default, testbox uses Lua's safe mode, which prevents loading unsafe standard libraries and native C modules. Pass `--unsafe-lua` to allow them:
+
+```sh
+testbox --unsafe-lua my_test.lua
+```
+
+Only use this option with scripts and modules you trust.
+
 ## Test Library
 
 The examples above use helper functions such as *exec_bg* and *fetch*. These
