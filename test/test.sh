@@ -34,6 +34,10 @@ then
     exit 1
 fi
 
+# Filesystem helpers reject symlinks in fixture paths, including macOS's /var.
+TMPDIR=$(CDPATH= cd -P "${TMPDIR:-/tmp}" && pwd -P) || exit 1
+export TMPDIR
+
 OUTPUT_STDERR=$(mktemp)
 
 TEST_FILES="$(ls test/*.lua)"
