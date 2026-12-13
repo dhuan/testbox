@@ -94,6 +94,8 @@ fn main() {
     let ctx = Rc::new(RefCell::new(LibContext {
         process_list: VecDeque::new(),
         test_frames: Vec::new(),
+        after_each_hooks: Vec::new(),
+        running_after_each: false,
         test_filter,
         fail_fast: matches.get_flag("fail-fast"),
         stop_requested: false,
@@ -109,6 +111,9 @@ fn main() {
         .unwrap();
     lua.globals().set("JSON_NULL", LuaValue::NULL).unwrap();
     lua.globals().set("fs", fs_module(&lua).unwrap()).unwrap();
+    lua.globals()
+        .set("testbox", testbox_module(&lua, ctx.clone()).unwrap())
+        .unwrap();
 
     add_func(&lua, "expect_equal", expect_equal(ctx.clone()));
     add_func(&lua, "expect_match", expect_match(ctx.clone()));
@@ -147,7 +152,10 @@ fn main() {
         ctx.borrow_mut()
             .set_test_file_name(test_file_name(test_file, &script));
 
-        if let Err(err) = lua.load(format!("{}\n{}", prelude, script)).exec() {
+        let result = lua.load(format!("{}\n{}", prelude, script)).exec();
+        ctx.borrow_mut().after_each_hooks.clear();
+
+        if let Err(err) = result {
             if !ctx.borrow().stop_requested {
                 eprintln!("{}", err.to_string());
                 failed = true;

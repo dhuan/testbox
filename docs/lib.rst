@@ -4,6 +4,41 @@ Testbox Library
 .. contents::
    :local:
 
+testbox.after_each
+==================
+
+Registers a callback to run after each test that executes in the current input
+file. Register it directly in a test file or in a prelude passed with ``-p``.
+Each input file gets its own registrations.
+
+.. code:: lua
+
+    testbox.after_each(function(test_case)
+        if #test_case.path == 1 then
+            print(test_case.name, test_case.passed)
+        end
+    end)
+
+The callback receives a table with three fields.
+
+* ``name`` is the name passed to the current ``test()`` call.
+* ``path`` is an array of names ordered from the top-level test to the current
+  test. For a test named ``bar`` nested inside ``foo``, the path is
+  ``{ "foo", "bar" }``.
+* ``passed`` is the result before the current test's hooks run. A failure in a
+  nested test or one of its hooks makes the parent test's result ``false``.
+
+Hooks run in registration order for each test, with nested tests finishing
+before their parents. Filtered-out tests are skipped. A hook cannot call
+``test()``. If a hook raises an error, Testbox reports it alongside any error
+from the test body, runs the remaining hooks, and marks the test as failed.
+With ``--fail-fast``, the active tests finish their hooks and cleanup before
+the run ends.
+
+Testbox cleans up a test's `exec_bg`_ processes after its hooks
+finish, including when a hook fails. A nested test's processes are cleaned up
+before its parent's hooks run.
+
 exec
 ====
 

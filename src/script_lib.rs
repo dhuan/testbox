@@ -29,6 +29,8 @@ pub enum FilterMode {
 pub struct LibContext {
     pub process_list: VecDeque<std::process::Child>,
     pub test_frames: Vec<TestFrame>,
+    pub after_each_hooks: Vec<LuaFunction>,
+    pub running_after_each: bool,
     pub test_filter: Option<FilterMode>,
     pub fail_fast: bool,
     pub stop_requested: bool,
@@ -617,7 +619,7 @@ fn print_test_start(test_name: &str, depth: usize) {
     flush_stdout();
 }
 
-fn test_output(test_name: &str, depth: usize, failed: bool, err: Option<String>) -> String {
+fn test_output(test_name: &str, depth: usize, failed: bool, errors: Vec<String>) -> String {
     let indent = "  ".repeat(depth);
     let mut output = String::new();
 
@@ -626,7 +628,7 @@ fn test_output(test_name: &str, depth: usize, failed: bool, err: Option<String>)
     output.push_str(test_name);
     output.push('\n');
 
-    if let Some(err) = err {
+    for err in errors {
         for line in err.lines() {
             output.push_str(&indent);
             output.push_str(line);
@@ -637,14 +639,81 @@ fn test_output(test_name: &str, depth: usize, failed: bool, err: Option<String>)
     output
 }
 
-pub fn test(ctx: Rc<RefCell<LibContext>>) -> impl Fn(&Lua, (String, LuaFunction)) -> LuaResult<()> {
-    move |_lua, (test_name, func)| {
-        if ctx.borrow().stop_requested {
-            return Ok(());
+pub fn testbox_module(lua: &Lua, ctx: Rc<RefCell<LibContext>>) -> LuaResult<LuaTable> {
+    let testbox = lua.create_table()?;
+    testbox.set(
+        "after_each",
+        lua.create_function(move |_, hook: LuaFunction| {
+            ctx.borrow_mut().after_each_hooks.push(hook);
+            Ok(())
+        })?,
+    )?;
+    Ok(testbox)
+}
+
+fn run_after_each(
+    lua: &Lua,
+    ctx: &RefCell<LibContext>,
+    test_name: &str,
+    body_passed: bool,
+) -> Vec<String> {
+    let (hooks, path, passed) = {
+        let mut ctx = ctx.borrow_mut();
+        if ctx.after_each_hooks.is_empty() {
+            return Vec::new();
         }
 
-        if let Some(test_filter) = &ctx.clone().borrow().test_filter {
-            if !test_match(&test_filter, &test_name) {
+        let path: Vec<_> = ctx
+            .test_frames
+            .iter()
+            .map(|frame| frame.test_name.clone())
+            .collect();
+        let frame = ctx.test_frames.last().expect("test frame should exist");
+        let passed = body_passed && !frame.failed;
+        ctx.running_after_each = true;
+        (ctx.after_each_hooks.clone(), path, passed)
+    };
+
+    let mut errors = Vec::new();
+    for (index, hook) in hooks.iter().enumerate() {
+        let result = (|| {
+            let test_case = lua.create_table()?;
+            test_case.set("name", test_name)?;
+            test_case.set(
+                "path",
+                lua.create_sequence_from(path.iter().map(String::as_str))?,
+            )?;
+            test_case.set("passed", passed)?;
+            hook.call::<()>(test_case)
+        })();
+
+        if let Err(err) = result {
+            errors.push(format!(
+                "after_each hook {} failed:\n{}",
+                index + 1,
+                lua_error_message(err)
+            ));
+        }
+    }
+    ctx.borrow_mut().running_after_each = false;
+    errors
+}
+
+pub fn test(ctx: Rc<RefCell<LibContext>>) -> impl Fn(&Lua, (String, LuaFunction)) -> LuaResult<()> {
+    move |lua, (test_name, func)| {
+        {
+            let ctx = ctx.borrow();
+            if ctx.running_after_each {
+                return Err(LuaError::RuntimeError(
+                    "test() cannot be called from an after_each hook".to_owned(),
+                ));
+            }
+            if ctx.stop_requested {
+                return Ok(());
+            }
+            if let Some(test_filter) = &ctx.test_filter
+                && !test_match(test_filter, &test_name)
+            {
                 return Ok(());
             }
         }
@@ -674,11 +743,13 @@ pub fn test(ctx: Rc<RefCell<LibContext>>) -> impl Fn(&Lua, (String, LuaFunction)
         };
 
         let result = func.call::<()>(());
-        let own_error = match result {
+        let body_error = match result {
             Ok(()) => None,
             Err(err) if is_child_test_failure(&err) => None,
             Err(err) => Some(lua_error_message(err)),
         };
+        let hook_errors = run_after_each(lua, &ctx, &test_name, body_error.is_none());
+        let errors: Vec<_> = body_error.into_iter().chain(hook_errors).collect();
 
         let mut top_level_output = None;
         let mut should_propagate = false;
@@ -687,8 +758,8 @@ pub fn test(ctx: Rc<RefCell<LibContext>>) -> impl Fn(&Lua, (String, LuaFunction)
         {
             let mut ctx = ctx.borrow_mut();
             let frame = ctx.test_frames.pop().expect("test frame should exist");
-            let failed = frame.failed || own_error.is_some();
-            let output = test_output(&test_name, depth, failed, own_error);
+            let failed = frame.failed || !errors.is_empty();
+            let output = test_output(&test_name, depth, failed, errors);
             let verbose = ctx.verbose_print_enabled;
 
             crate::common::kill_processes_from(&mut ctx.process_list, frame.process_start, verbose);

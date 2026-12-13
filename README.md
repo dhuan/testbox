@@ -102,6 +102,27 @@ EOF
 Multiple prelude files is also supported - the `-p` flag can be used multiple
 times for different files.
 
+### Run a hook after each test
+
+Register a hook in a test file or share it across files with a prelude.
+
+```lua
+-- hooks.lua
+testbox.after_each(function(test_case)
+    if not test_case.passed then
+        print("Failed: " .. table.concat(test_case.path, " > "))
+    end
+end)
+```
+
+```sh
+testbox -p hooks.lua api_tests.lua cli_tests.lua
+```
+
+The hook runs for nested tests as they finish. Check `#test_case.path == 1`
+to run your hook logic only for top-level tests. The
+[Testbox library reference](docs/lib.rst) describes the callback and cleanup order.
+
 ### Unsafe Lua libraries and modules
 
 By default, testbox uses Lua's safe mode, which prevents loading unsafe standard libraries and native C modules. Pass `--unsafe-lua` to allow them:
