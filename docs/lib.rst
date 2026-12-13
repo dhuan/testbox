@@ -27,7 +27,8 @@ The returned object is structured as follows:
 
    stdout: A string containing the output from stdout.
    stderr: A string containing the output from stderr.
-   status: The exit status code from the executed command.
+   status: The exit status code, or nil if no exit code is available.
+   error: An error message if launching the process or handling its I/O failed, otherwise nil.
 
 Environment variables can be passed to the command environment using the ``env`` options parameter:
 
@@ -37,6 +38,40 @@ Environment variables can be passed to the command environment using the ``env``
         exec([[echo "FOO=$FOO"]], { env = { FOO = "BAR" } }).stdout,
         "FOO=BAR"
     )
+
+exec_wrap
+=========
+
+Wraps a shell command in a reusable Lua function.
+
+.. code:: lua
+
+    local toml_encode = exec_wrap({
+        command = "yq -p json -o toml",
+        stdin = json_encode,
+        output = function(result)
+            assert(result.status == 0, result.error or result.stderr)
+            return result.stdout
+        end,
+    })
+
+    local toml = toml_encode({ foo = "bar" })
+
+``command`` is required. It can be a string or a function that returns a
+string. ``stdin`` is optional and can be a string or a function that returns a
+string or ``nil``. Both callbacks receive the wrapped function's first argument,
+or ``nil`` when called without arguments. Omitting ``stdin`` or returning
+``nil`` from its callback sends no input to the child process.
+
+The optional ``output(result)`` callback receives the full
+`exec <exec_>`_ result, including after nonzero exits and process errors.
+The wrapped function returns the callback's return values or the full result
+when ``output`` is omitted. As with ``exec``, trailing whitespace is trimmed
+from ``stdout`` and ``stderr``.
+
+``exec_wrap`` checks the option types when creating the wrapped function.
+The wrapped function checks the types returned by the ``command`` and
+``stdin`` callbacks before running the command.
 
 exec_bg
 =======
