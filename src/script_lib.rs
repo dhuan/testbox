@@ -413,6 +413,77 @@ pub fn exec(
     }
 }
 
+pub fn exec_wrap(
+    ctx: Rc<RefCell<LibContext>>,
+) -> impl Fn(&Lua, LuaTable) -> LuaResult<LuaFunction> {
+    move |lua, options| {
+        let command = options.get::<LuaValue>("command")?;
+        if !matches!(command, LuaValue::String(_) | LuaValue::Function(_)) {
+            return Err(LuaError::RuntimeError(
+                "exec_wrap command must be a string or a function".to_string(),
+            ));
+        }
+
+        let stdin = options.get::<LuaValue>("stdin")?;
+        if !matches!(
+            stdin,
+            LuaValue::Nil | LuaValue::String(_) | LuaValue::Function(_)
+        ) {
+            return Err(LuaError::RuntimeError(
+                "exec_wrap stdin must be a string, a function, or nil".to_string(),
+            ));
+        }
+
+        let output = match options.get::<LuaValue>("output")? {
+            LuaValue::Nil => None,
+            LuaValue::Function(output) => Some(output),
+            _ => {
+                return Err(LuaError::RuntimeError(
+                    "exec_wrap output must be a function or nil".to_string(),
+                ));
+            }
+        };
+
+        let run = exec(ctx.clone());
+        lua.create_function(move |lua, arg: LuaValue| {
+            let LuaValue::String(command) = resolve_exec_wrap_input(&command, arg.clone())? else {
+                return Err(LuaError::RuntimeError(
+                    "exec_wrap command callback must return a string".to_string(),
+                ));
+            };
+            let command = command.to_str()?.to_string();
+
+            let options = match resolve_exec_wrap_input(&stdin, arg)? {
+                LuaValue::Nil => None,
+                LuaValue::String(stdin) => {
+                    stdin.to_str()?;
+                    let options = lua.create_table()?;
+                    options.set("stdin", stdin)?;
+                    Some(options)
+                }
+                _ => {
+                    return Err(LuaError::RuntimeError(
+                        "exec_wrap stdin callback must return a string or nil".to_string(),
+                    ));
+                }
+            };
+
+            let result = run(lua, (command, options))?;
+            match &output {
+                Some(output) => output.call::<LuaMultiValue>(result),
+                None => result.into_lua_multi(lua),
+            }
+        })
+    }
+}
+
+fn resolve_exec_wrap_input(value: &LuaValue, arg: LuaValue) -> LuaResult<LuaValue> {
+    match value {
+        LuaValue::Function(callback) => callback.call(arg),
+        value => Ok(value.clone()),
+    }
+}
+
 fn parse_env_option(options: &LuaTable) -> LuaResult<HashMap<String, String>> {
     let env_value: LuaValue = options.get("env")?;
 
@@ -1102,12 +1173,9 @@ fn fs_read_dir(lua: &Lua, (path, options): (String, Option<LuaTable>)) -> LuaRes
                 return Err(fs_error(ERR_SYMLINK_NOT_SUPPORTED));
             }
 
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| {
-                    LuaError::RuntimeError("directory entry name is not valid UTF-8".to_string())
-                })?;
+            let name = entry.file_name().into_string().map_err(|_| {
+                LuaError::RuntimeError("directory entry name is not valid UTF-8".to_string())
+            })?;
             let kind = if file_type.is_dir() {
                 "directory"
             } else {
@@ -1186,7 +1254,9 @@ fn fs_create_dir(_: &Lua, (path, options): (String, Option<LuaTable>)) -> LuaRes
     let options = options
         .map(|options| {
             Ok::<CreateDirOptions, LuaError>(CreateDirOptions {
-                create_parents: options.get::<Option<bool>>("create_parents")?.unwrap_or(false),
+                create_parents: options
+                    .get::<Option<bool>>("create_parents")?
+                    .unwrap_or(false),
             })
         })
         .transpose()?
