@@ -34,10 +34,6 @@ then
     exit 1
 fi
 
-# Filesystem helpers reject symlinks in fixture paths, including macOS's /var.
-TMPDIR=$(CDPATH= cd -P "${TMPDIR:-/tmp}" && pwd -P) || exit 1
-export TMPDIR
-
 OUTPUT_STDERR=$(mktemp)
 
 TEST_FILES="$(ls test/*.lua)"
@@ -53,9 +49,11 @@ then
     exit 0
 fi
 
-export TESTBOX_TEST_TMP_DIR="$(pwd)/test/tmp"
-export TEST_TMP_FILE=$(mktemp)
-export TEST_TMP_DIR=$(mktemp -d)
+# Keep filesystem fixtures off macOS's symlinked system temp path.
+export TESTBOX_TEST_TMP_DIR="$(pwd -P)/test/tmp"
+TEST_TMP_FILE=$(mktemp "${TESTBOX_TEST_TMP_DIR}/file.XXXXXX") || exit 1
+TEST_TMP_DIR=$(mktemp -d "${TESTBOX_TEST_TMP_DIR}/dir.XXXXXX") || exit 1
+export TEST_TMP_FILE TEST_TMP_DIR
 touch "${TEST_TMP_DIR}/some_file"
 touch "${TEST_TMP_DIR}/another_file"
 mkdir "${TEST_TMP_DIR}/some_dir"
